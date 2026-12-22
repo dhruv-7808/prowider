@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   // deployed to Vercel fail at runtime with "could not locate the Query
   // Engine" even though `prisma generate` ran successfully at build time.
   outputFileTracingIncludes: {
-    "/*": ["./src/generated/prisma/**/*"],
+    "/**/*": ["./src/generated/prisma/**/*"],
   },
   turbopack: {
     rules: {
