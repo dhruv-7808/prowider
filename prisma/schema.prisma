@@ -1,0 +1,203 @@
+// Prowider - Lead Generation & Automatic Distribution System
+// Database schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Core catalog ----------
+
+model Service {
+  id   String @id @default(cuid())
+  code String @unique // "SERVICE_1" | "SERVICE_2" | "SERVICE_3"
+  name String // "Service 1"
+
+  providers ProviderService[]
+  leads     Lead[]
+
+  createdAt DateTime @default(now())
+}
+
+model Provider {
+  id   String @id @default(cuid())
+  code String @unique // "PROVIDER_1" .. "PROVIDER_8"
+  name String
+
+  active             Boolean @default(true)
+  monthlyQuota       Int     @default(10)
+  leadsUsedThisMonth Int     @default(0)
+
+  services           ProviderService[]
+  assignments        LeadAssignment[]
+  notifications      Notification[]
+  subscription       Subscription?
+  pendingAllocations PendingAllocation[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ProviderService {
+  id         String @id @default(cuid())
+  providerId String
+  serviceId  String
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  service  Service  @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, serviceId])
+}
+
+// ---------- Leads & allocation ----------
+
+enum LeadStatus {
+  ALLOCATED // all 3 slots assigned
+  PARTIALLY_ALLOCATED // 1-2 slots assigned, rest pending
+  PENDING // 0 slots assigned
+}
+
+model Lead {
+  id           String @id @default(cuid())
+  customerName String
+  mobile       String
+  city         String
+  description  String
+
+  serviceId String
+  service   Service @relation(fields: [serviceId], references: [id])
+
+  status LeadStatus @default(PENDING)
+
+  assignments        LeadAssignment[]
+  pendingAllocations PendingAllocation[]
+
+  createdAt DateTime @default(now())
+
+  // A mobile number cannot submit two enquiries for the same service.
+  // Enforced at the DB level so it holds under concurrent requests.
+  @@unique([mobile, serviceId])
+  @@index([createdAt])
+}
+
+model LeadAssignment {
+  id         String @id @default(cuid())
+  leadId     String
+  providerId String
+
+  lead     Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  provider Provider @relation(fields: [providerId], references: [id])
+
+  slotType String // "MANDATORY" | "ROTATION"
+
+  assignedAt DateTime @default(now())
+
+  notification Notification?
+
+  // A provider can never receive the same lead twice.
+  @@unique([leadId, providerId])
+  @@index([providerId])
+}
+
+// Recorded whenever a slot could NOT be filled without breaking a rule
+// (mandatory provider over quota / inactive, or rotation pool exhausted).
+model PendingAllocation {
+  id         String  @id @default(cuid())
+  leadId     String
+  providerId String? // intended provider, if the slot had one in mind
+
+  lead     Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  provider Provider? @relation(fields: [providerId], references: [id])
+
+  slotType String // "MANDATORY" | "ROTATION"
+  reason   String
+
+  resolved   Boolean   @default(false)
+  resolvedAt DateTime?
+
+  createdAt DateTime @default(now())
+}
+
+// Persisted round-robin cursor so "fair rotation" survives app restarts.
+model RotationCursor {
+  id        String @id @default(cuid())
+  poolKey   String @unique // e.g. "SERVICE_1_POOL"
+  lastIndex Int    @default(-1)
+  updatedAt DateTime @updatedAt
+}
+
+// ---------- Notifications (email-to-provider simulation) ----------
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+model Notification {
+  id               String @id @default(cuid())
+  leadAssignmentId String @unique
+  providerId       String
+
+  leadAssignment LeadAssignment @relation(fields: [leadAssignmentId], references: [id], onDelete: Cascade)
+  provider       Provider       @relation(fields: [providerId], references: [id])
+
+  status     NotificationStatus @default(PENDING)
+  attempts   Int                @default(0)
+  lastError  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ---------- Subscription & payment webhook simulation ----------
+
+enum SubscriptionStatus {
+  NONE
+  PENDING
+  ACTIVE
+  FAILED
+}
+
+model Subscription {
+  id         String @id @default(cuid())
+  providerId String @unique
+
+  provider Provider @relation(fields: [providerId], references: [id])
+
+  status SubscriptionStatus @default(NONE)
+
+  paymentEvents PaymentEvent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum PaymentEventType {
+  SUCCESS
+  FAILED
+  INVALID_SIGNATURE
+  DUPLICATE
+}
+
+model PaymentEvent {
+  id             String @id @default(cuid())
+  subscriptionId String
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id])
+
+  // Idempotency key from the simulated payment gateway. A unique constraint
+  // is what actually stops a replayed webhook from being processed twice.
+  eventId String @unique
+
+  type           PaymentEventType
+  signatureValid Boolean
+  rawPayload     Json
+
+  processedAt DateTime @default(now())
+}
