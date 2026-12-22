@@ -5,7 +5,8 @@ enquiry, and the system automatically identifies and allocates it to the correct
 providers under fixed business rules, fair rotation, strict monthly quotas, and real
 concurrency.
 
-**Live demo:** _(fill in after deployment)_
+**Live demo:** https://prowider-jade.vercel.app
+**Repository:** https://github.com/dhruv-7808/prowider
 **Stack:** Next.js 16 (App Router) + TypeScript, PostgreSQL (Neon) via Prisma 6, Tailwind CSS.
 
 ---
